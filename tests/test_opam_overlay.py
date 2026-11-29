@@ -139,6 +139,14 @@ class Projects(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("fetches http://erratique.ch/h-1.tbz, off GitHub", result.stderr)
 
+    def test_a_lock_directory_that_is_missing_or_locks_nothing_fails(self):
+        empty = self.base / "empty"
+        empty.mkdir()
+        for lock in [empty, self.base / "missing"]:
+            result = run("sources", str(lock))
+            self.assertEqual(result.returncode, 1, lock)
+            self.assertIn(f"{lock}: locks no package", result.stderr)
+
     def test_no_operands_is_a_usage_error(self):
         for arguments in [[], ["projects"], ["sources"], ["add", "overlay"], ["check", "extra"]]:
             self.assertNotEqual(run(*arguments).returncode, 0, arguments)

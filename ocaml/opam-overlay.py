@@ -133,9 +133,12 @@ def differences(overlay, upstreams):
 
 
 def off_github(lock):
-    """Each source of the lock directory fetched from off GitHub."""
+    """Each source of the lock directory fetched from off GitHub; a directory locking nothing is one failure."""
+    packages = sorted(lock.glob('*.pkg'))
+    if not packages:
+        return [f'{lock}: locks no package']
     return [f'{lock}: {path.name} fetches {url}, off GitHub: add {path.stem} to xynolog/opam-overlay'
-            for path in sorted(lock.glob('*.pkg'))
+            for path in packages
             for url in re.findall(r'\(url\s+"?([^\s")]+)"?\)', path.read_text())
             if not on_github(url)]
 
