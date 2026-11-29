@@ -32,7 +32,8 @@ def pinned_project(base, name, *, ocaml=PINS["ocaml"], admits=None, formatter_fi
     (root / "dune-workspace").write_text(
         f"(lang dune {lang})\n"
         f"(repository (name pinned) (url \"git+https://github.com/ocaml/opam-repository.git#{PINS['opamRepository']}\"))\n"
-        f"(repository (name pinned-overlay) (url \"git+https://github.com/ocaml-dune/opam-overlays.git#{PINS['duneOverlay']}\"))\n")
+        f"(repository (name pinned-overlay) (url \"git+https://github.com/ocaml-dune/opam-overlays.git#{PINS['duneOverlay']}\"))\n"
+        f"(repository (name xynolog-overlay) (url \"git+https://github.com/xynolog/opam-overlay.git#{PINS['xynologOverlay']}\"))\n")
     (root / ".ocamlformat").write_text(f"version={PINS['ocamlformat']}\n")
     return root
 
