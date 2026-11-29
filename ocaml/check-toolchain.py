@@ -8,7 +8,10 @@ hold the pinned compiler, which the project builds on whatever range its
 packages admit; dune-project must name dune's language at the pinned dune's
 minor version and the pinned ocamlformat, under whichever filter; and
 dune-workspace the pinned repositories. A project that names ocamlformat-lib
-names the pinned ocamlformat's. Every disagreement is printed, naming its
+names the pinned ocamlformat's. No locked package is fetched from
+gitlab.inria.fr, which under load serves a page asking to try again in
+place of an archive: its lock fetches each from opam's archive cache, which
+keeps every archive by its sha512. Every disagreement is printed, naming its
 project, and any fails the run.
 
 check-toolchain.py --base-image prints the image the pins are built on.
@@ -37,7 +40,23 @@ def disagreements(project_root):
     if libraries:
         wanted.append(('ocamlformat-lib', libraries, [pins['ocamlformat']]))
     return [f'{project_root}: {what} is {found}, not {expected}'
-            for what, found, expected in wanted if found != expected]
+            for what, found, expected in wanted if found != expected] + unserved(project_root / 'dune.lock')
+
+
+def unserved(lock):
+    """Each package of the lock fetched from gitlab.inria.fr, with the archive cache's URL of it."""
+    found = []
+    for path in sorted(lock.glob('*.pkg')):
+        text = path.read_text()
+        for url in re.findall(r'\(url\s+(https://gitlab\.inria\.fr/\S+?)\)', text):
+            sha512 = re.search(r'sha512=([0-9a-f]{128})', text)
+            if sha512 is None:
+                found.append(f'{lock.parent}: {path.name} fetches {url}, and states no sha512 of it')
+            else:
+                digest = sha512.group(1)
+                found.append(f'{lock.parent}: {path.name} fetches {url}, not '
+                             f'https://opam.ocaml.org/cache/sha512/{digest[:2]}/{digest}')
+    return found
 
 
 if sys.argv[1:] == ['--base-image']:

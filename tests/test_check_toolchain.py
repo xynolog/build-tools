@@ -67,6 +67,20 @@ class CheckToolchain(unittest.TestCase):
         self.assertIn("three: ocamlformat-lib is ['0.1.0']", result.stderr)
         self.assertNotIn("two:", result.stderr)
 
+    def test_a_package_is_fetched_from_the_archive_cache_not_gitlab_inria(self):
+        digest = "ab" + "0" * 126
+        source = ("(source\n (fetch\n  (url\n   {url})\n  (checksum\n   sha512=" + digest + ")))\n")
+        project = self.project("fetching")
+        (project / "dune.lock" / "menhir.1.pkg").write_text(
+            source.format(url="https://gitlab.inria.fr/fpottier/menhir/-/archive/1/archive.tar.gz"))
+        cached = f"https://opam.ocaml.org/cache/sha512/ab/{digest}"
+        (project / "dune.lock" / "fix.1.pkg").write_text(source.format(url=cached))
+        result = check(str(project))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"fetching: menhir.1.pkg fetches https://gitlab.inria.fr/fpottier/menhir/-/archive/1/archive.tar.gz, "
+                      f"not {cached}", result.stderr)
+        self.assertNotIn("fix.1.pkg", result.stderr)
+
     def test_the_base_image_is_the_pinned_one(self):
         result = check("--base-image")
         self.assertEqual(result.stdout.strip(), PINS["baseImage"])
