@@ -1,8 +1,9 @@
 """check-toolchain.py PROJECT...: hold each dune project to the OCaml toolchain's pins.
 
 toolchain.json, beside this script, is the one statement of the pins: the
-compiler, dune, ocamlformat, the opam repository and dune's overlay, and the
-image they are built on. A project is a directory with its dune-project,
+compiler, dune, ocamlformat, the opam repository, dune's overlay and
+xynolog's, and the image they are built on; opam-overlay.py holds a project
+to xynolog's. A project is a directory with its dune-project,
 dune-workspace, .ocamlformat and the lock directory dune.lock. Its lock must
 hold the pinned compiler, which the project builds on whatever range its
 packages admit; dune-project must name dune's language at the pinned dune's
