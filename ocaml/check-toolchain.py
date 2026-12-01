@@ -6,9 +6,12 @@ xynolog's, and the image they are built on; opam-overlay.py holds a project
 to xynolog's. A project is a directory with its dune-project,
 dune-workspace, .ocamlformat and the lock directory dune.lock. Its lock must
 hold the pinned compiler, which the project builds on whatever range its
-packages admit; dune-project must name dune's language at the pinned dune's
-minor version and the pinned ocamlformat, under whichever filter; and
-dune-workspace the pinned repositories. A project that names ocamlformat-lib
+packages admit; dune-project must name dune's language once, at most the
+pinned dune's minor version, and the pinned ocamlformat, under whichever
+filter; and dune-workspace the pinned repositories. dune's language and the
+pinned dune are two facts: the language is the floor the project's users
+need (a published package's dune constraint follows it), and the pin is the
+dune that builds it, which may be newer. A project that names ocamlformat-lib
 names the pinned ocamlformat's. Every disagreement is printed, naming its
 project, and any fails the run.
 
@@ -28,17 +31,24 @@ def disagreements(project_root):
     ocamlformat = (project_root / '.ocamlformat').read_text().strip()
     wanted = [
         ('the compiler', sorted(path.name[len('ocaml.'):-len('.pkg')] for path in (project_root / 'dune.lock').glob('ocaml.*.pkg')), [pins['ocaml']]),
-        ("dune's language", re.findall(r'\(lang dune ([^)]+)\)', project), ['.'.join(pins['dune'].split('.')[:2])]),
         ('ocamlformat', re.findall(r'\(ocamlformat \(and :[a-z-]+ \(= ([^)]+)\)\)\)', project), [pins['ocamlformat']]),
         ('.ocamlformat', [ocamlformat], ['version=' + pins['ocamlformat']]),
         ('the opam repository', re.findall(r'git\+https://github.com/ocaml/opam-repository.git#([a-f0-9]+)', workspace), [pins['opamRepository']]),
         ("dune's overlay", re.findall(r'git\+https://github.com/ocaml-dune/opam-overlays.git#([a-f0-9]+)', workspace), [pins['duneOverlay']]),
     ]
+    languages = re.findall(r'\(lang dune ([0-9]+)\.([0-9]+)\)', project)
+    pinned = tuple(int(part) for part in pins['dune'].split('.')[:2])
+    if len(languages) != 1 or tuple(map(int, languages[0])) > pinned:
+        found = ['.'.join(language) for language in languages]
+        language = [f"{project_root}: dune's language is {found}, not one at most the pinned dune's {pinned[0]}.{pinned[1]}"
+                    " (the language is the floor the project's users need, the pin the dune that builds it)"]
+    else:
+        language = []
     libraries = re.findall(r'\(ocamlformat-lib \(= ([^)]+)\)\)', project)
     if libraries:
         wanted.append(('ocamlformat-lib', libraries, [pins['ocamlformat']]))
-    return [f'{project_root}: {what} is {found}, not {expected}'
-            for what, found, expected in wanted if found != expected]
+    return language + [f'{project_root}: {what} is {found}, not {expected}'
+                       for what, found, expected in wanted if found != expected]
 
 
 if sys.argv[1:] == ['--base-image']:
