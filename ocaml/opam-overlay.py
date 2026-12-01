@@ -1,6 +1,6 @@
 """opam-overlay.py: xynolog/opam-overlay, and the dune projects that build through it.
 
-dune 3.24 fetches a locked package's archive from the one URL its opam file
+dune fetches a locked package's archive from the one URL its opam file
 gives and reads no mirrors, so a lock whose archive lives off GitHub fails
 whenever that host does. xynolog/opam-overlay holds, for each such package
 version, the opam file dune picks from the repositories toolchain.json pins
