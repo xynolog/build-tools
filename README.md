@@ -1,8 +1,8 @@
 # build-tools
 
 The build scripts the xynolog repositories share. Each repository pins this one
-as a git submodule at `build-tools/`, beside `protocol/`, and runs the scripts
-from there. A repository takes a fix by moving its pin.
+as a git submodule at `build-tools/`, and runs the scripts from there. A
+repository takes a fix by moving its pin.
 
 | Script | What it does | How a repository uses it |
 |---|---|---|
@@ -10,6 +10,7 @@ from there. A repository takes a fix by moving its pin.
 | `make-help.awk` | `make help`: the Makefile's `##` lines, aligned and wrapped | `awk [-v list="$(LIST)"] -f build-tools/make-help.awk Makefile Makefile` |
 | `test_make_help.py` | Checks that `make help` lists every public target and nothing else | `python3 build-tools/test_make_help.py --root . [--list '<placeholder>=VARIABLE']` |
 | `prepare-sdk-artifacts.sh` | Prints the SDK artifact bundle a product builds from: `SDK_ARTIFACTS` verified against the SDK commit `upstream.lock.json` locks, or one resolved from the `SDK_REPO` checkout and verified against its commit, each with the Protocol that SDK commit pins (read from GitHub for a locked one). A product that keeps a `protocol` submodule must pin that Protocol and have it checked out clean | `bash build-tools/prepare-sdk-artifacts.sh <language>...` |
+| `checkout-protocol.sh` | Checks Protocol out at a destination, at the commit the SDK bundle's `artifacts.json` records it was built from, cloning GitHub's xynolog/protocol where the destination does not exist or is empty. Refuses a checkout with local changes, untracked files among them, and a destination that holds files and is no checkout. For a product that pins no Protocol of its own | `bash build-tools/checkout-protocol.sh <bundle directory> <destination>`, the destination `protocol/` or `.build/protocol` |
 | `check-locked-sdk.py` | Refuses an `upstream.lock.json` that locks both the cli and the SDK, where the SDK commit is not the one the locked cli's own `upstream.lock.json` names (read from GitHub): the cli is the product's sidecar, built against the product's SDK bundle | `python3 build-tools/check-locked-sdk.py --root .` |
 | `prepare-sdk-package.py` | Points a `package.json` at the npm tarballs of a verified SDK artifact bundle, each a `file:` dependency by a path relative to the `package.json` | `python3 build-tools/prepare-sdk-package.py <bundle directory> <package.json>` |
 | `advisories.py` | Fails on any published advisory for a dependency in a tracked lockfile (or one CI resolved), or in a tracked dune package lock (asked of OSV's API, as osv-scanner cannot match opam), that `advisories.toml` does not ignore with a reason, and on an ignore that matched nothing | `python3 build-tools/advisories.py --root . [--lockfile PATH]`, with osv-scanner on PATH |
@@ -21,5 +22,5 @@ from there. A repository takes a fix by moving its pin.
 
 Only what at least two repositories run belongs here. `tests/` holds the
 scripts' own tests; CI runs them, `tests/live_osv_scanner.py` against the real
-scanner, `tests/live_sdk_protocol.py` against GitHub's xynolog/sdk, and `test_make_help.py` against the consumer Makefile in
+scanner, `tests/live_sdk_protocol.py` against GitHub's xynolog/sdk, `tests/live_checkout_protocol.py` against GitHub's xynolog/protocol, and `test_make_help.py` against the consumer Makefile in
 `tests/consumer/`.
