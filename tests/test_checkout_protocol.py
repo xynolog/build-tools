@@ -57,7 +57,8 @@ class CheckoutProtocol(unittest.TestCase):
         git("commit", "-q", "-am", "second", cwd=self.origin)
         self.second = git("rev-parse", "HEAD", cwd=self.origin)
         self.checkout = temporary_directory(self) / "protocol"
-        git("clone", "-q", str(self.origin), str(self.checkout), cwd=self.origin)
+        # file:// so that the script's shallow fetch is one, as it is from GitHub.
+        git("clone", "-q", f"file://{self.origin}", str(self.checkout), cwd=self.origin)
 
     def test_checks_out_the_commit_the_bundle_records(self):
         result = run_script(bundle_naming(self, self.first), self.checkout)
@@ -96,9 +97,11 @@ class CheckoutProtocol(unittest.TestCase):
         self.assertEqual([path.name for path in destination.iterdir()], ["README.md"])
 
     def test_refuses_a_bundle_that_names_protocol_by_no_full_commit(self):
-        result = run_script(bundle_naming(self, self.first[:12]), self.checkout)
+        destination = temporary_directory(self) / "protocol"
+        result = run_script(bundle_naming(self, self.first[:12]), destination)
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"names Protocol by {self.first[:12]}, not a full commit hash", result.stderr)
+        self.assertFalse(destination.exists())
 
     def test_refuses_a_directory_that_is_no_bundle(self):
         directory = temporary_directory(self)
