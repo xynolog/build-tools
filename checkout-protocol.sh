@@ -16,15 +16,16 @@ if [[ ! -e "$checkout/.git" ]]; then
     echo "$checkout holds files and is no git checkout; remove it, and Protocol is checked out there" >&2
     exit 1
   }
-  mkdir -p "$(dirname "$checkout")"
-  git clone --quiet https://github.com/xynolog/protocol.git "$checkout"
+  mkdir -p "$checkout"
+  git -C "$checkout" init --quiet
+  git -C "$checkout" remote add origin https://github.com/xynolog/protocol.git
 fi
 [[ -z "$(git -C "$checkout" status --porcelain --untracked-files=all)" ]] || {
   echo "$checkout has local changes; a build reads Protocol as committed" >&2
   exit 1
 }
-if [[ "$(git -C "$checkout" rev-parse HEAD)" != "$commit" ]]; then
-  git -C "$checkout" fetch --quiet origin "$commit"
+if [[ "$(git -C "$checkout" rev-parse --quiet --verify HEAD || true)" != "$commit" ]]; then
+  git -C "$checkout" fetch --quiet --depth=1 origin "$commit"
   git -C "$checkout" checkout --quiet --detach "$commit"
 fi
 echo "Protocol $commit at $checkout" >&2
