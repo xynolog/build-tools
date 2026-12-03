@@ -40,6 +40,11 @@ jobs:
       - name: The scripts' own tests
         run: python3 -m unittest discover -s tests -v
 
+      # prepare-sdk-artifacts.sh, given a bundle, reads the locked SDK commit's
+      # Protocol pin from GitHub's xynolog/sdk.
+      - name: prepare-sdk-artifacts.sh reads the locked SDK's Protocol
+        run: python3 tests/live_sdk_protocol.py -v
+
       - name: Install osv-scanner
         run: |
           bash install-osv-scanner.sh "$RUNNER_TEMP/bin"
