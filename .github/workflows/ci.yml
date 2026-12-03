@@ -45,6 +45,11 @@ jobs:
       - name: prepare-sdk-artifacts.sh reads the locked SDK's Protocol
         run: python3 tests/live_sdk_protocol.py -v
 
+      # checkout-protocol.sh, given a destination that does not exist, clones
+      # GitHub's xynolog/protocol there.
+      - name: checkout-protocol.sh clones Protocol at the bundle's commit
+        run: python3 tests/live_checkout_protocol.py -v
+
       - name: Install osv-scanner
         run: |
           bash install-osv-scanner.sh "$RUNNER_TEMP/bin"
