@@ -10,7 +10,8 @@ after the unit tests, not with them:
 
 import unittest
 
-from test_checkout_protocol import bundle_naming, git, run_script, temporary_directory
+from test_checkout_commit import git, temporary_directory
+from test_checkout_protocol import bundle_naming, run_script
 
 PROTOCOL = "4e1f0040cb4e7756f939b751627267fb9d80132a"
 EARLIER_PROTOCOL = "37161711684c4433043fee5ef9fbffa7494d207c"
