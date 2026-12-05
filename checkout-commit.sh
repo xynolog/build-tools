@@ -18,6 +18,9 @@ if [[ ! -e "$checkout/.git" ]]; then
   mkdir -p "$checkout"
   git -C "$checkout" init --quiet
   git -C "$checkout" remote add origin "https://github.com/$repository.git"
+  # Files as committed, on every system: Git for Windows would otherwise rewrite them to CRLF, and a
+  # product reads them byte for byte.
+  git -C "$checkout" config core.autocrlf false
 fi
 [[ -z "$(git -C "$checkout" status --porcelain --untracked-files=all)" ]] || {
   echo "$checkout has local changes; a build reads $repository as committed" >&2
