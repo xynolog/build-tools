@@ -10,9 +10,11 @@ if [[ -n "${SDK_ARTIFACTS:-}" ]]; then
   sdk_commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sdk"]["commit"])' "$ROOT/upstream.lock.json")"
   sdk_git="$(mktemp -d)"
   trap 'rm -rf "$sdk_git"' EXIT
-  git -C "$sdk_git" init -q --bare
-  git -C "$sdk_git" fetch -q --depth=1 --filter=tree:0 https://github.com/xynolog/sdk.git "$sdk_commit"
-  protocol="$(git -C "$sdk_git" ls-tree "$sdk_commit" protocol | awk '{print $3}')"
+  # Named with --git-dir, not found from -C: git with safe.bareRepository=explicit
+  # opens no bare repository it has to discover.
+  git init -q --bare "$sdk_git"
+  git --git-dir="$sdk_git" fetch -q --depth=1 --filter=tree:0 https://github.com/xynolog/sdk.git "$sdk_commit"
+  protocol="$(git --git-dir="$sdk_git" ls-tree "$sdk_commit" protocol | awk '{print $3}')"
 else
   [[ -n "${SDK_REPO:-}" ]] || {
     echo "Set SDK_REPO to an SDK checkout, or SDK_ARTIFACTS to an artifact bundle." >&2
