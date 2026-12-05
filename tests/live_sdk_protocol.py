@@ -27,6 +27,19 @@ class LockedSdkProtocol(unittest.TestCase):
             ["--sdk-commit", SDK_COMMIT, "--protocol-commit", PROTOCOL, "--language", "go"],
         )
 
+    def test_reads_the_protocol_where_git_opens_only_the_bare_repositories_it_is_named(self):
+        bundle = recording_bundle(temporary_directory(self) / "bundle").resolve()
+        result = run_script(
+            consumer(self, lock=SDK_COMMIT),
+            SDK_ARTIFACTS=str(bundle),
+            GIT_CONFIG_PARAMETERS="'safe.bareRepository=explicit'",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads((bundle / "verified-with.json").read_text()),
+            ["--sdk-commit", SDK_COMMIT, "--protocol-commit", PROTOCOL, "--language", "go"],
+        )
+
     def test_refuses_a_protocol_pin_that_is_not_the_locked_sdks(self):
         checkout, protocol = protocol_checkout(self)
         bundle = recording_bundle(temporary_directory(self) / "bundle").resolve()
