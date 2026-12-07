@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # checkout-protocol.sh <SDK bundle> <destination> — check Protocol out at <destination>, at the
 # commit the SDK bundle records it was built from, and lay over it the bundle's printed tree: the
-# files Protocol's printer writes of its definitions. A product that pins no Protocol of its own
-# reads Protocol's files there: the SDK its upstream.lock.json names decides which Protocol that is.
+# files Protocol's printer writes of its definitions, in place of any an earlier tree laid. A
+# product that pins no Protocol of its own reads Protocol's files there: the SDK its
+# upstream.lock.json names decides which Protocol that is.
 #
 # The bundle is one the SDK's verify-artifact-bundle.py has passed, as prepare-sdk-artifacts.sh
 # prints and sdk's upstream.yml hands over as sdk-artifacts. That verifier checks the tree's digest,
@@ -30,10 +31,14 @@ PY
 )"
 IFS=$'\t' read -r commit tree <<< "$recorded"
 
+# The directories Protocol's printer writes into. Where Protocol commits none of what it writes
+# there and ignores it, a tree laid at another commit leaves files there this tree may not hold.
+# They are cleared before the checkout moves, by the rules that ignore them: a commit that tracks
+# its printed files ignores none, and would keep, untracked, those only a later tree holds.
+if [[ -e "$destination/.git" ]]; then
+  git -C "$destination" clean -f -d -X -q -- specs conformance/sdk conformance/worker
+fi
 bash "$(dirname "$0")/checkout-commit.sh" xynolog/protocol "$commit" "$destination"
-# Not yet: once Protocol commits none of the printed files, git ignores them in the checkout, and a
-# tree laid at an earlier commit would stay. Then the ignored files under specs, conformance/sdk and
-# conformance/worker are cleared here first (git clean -fdXq).
 # -m: each file takes the time it is laid, not the archive's, which is 0 for every member. The
 # archive comes on stdin: GNU tar takes a path with a colon before its first slash, as Windows'
 # D:\a\_temp, for a remote host's.
