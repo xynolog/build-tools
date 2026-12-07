@@ -1,8 +1,9 @@
 """checkout-protocol.sh checks Protocol out at the destination, at the commit the SDK bundle
 records, through checkout-commit.sh, whose tests hold how a checkout is made and refused, and lays
-over it the bundle's printed tree: the files Protocol's printer writes. It refuses a bundle that
-carries no tree, or one that is not the tree its manifest records, before it touches the
-destination.
+over it the bundle's printed tree: the files Protocol's printer writes. It refuses a bundle whose
+manifest records no tree before it touches the destination. It takes a bundle the SDK's
+verify-artifact-bundle.py has passed, which checks the tree's digest, file count and members, so it
+checks none of them itself.
 
 The fixture Protocol still commits its printed tree, as Protocol does until the tree leaves it, so
 a tree laid over the commit it was printed from leaves the checkout as committed.
@@ -10,7 +11,6 @@ a tree laid over the commit it was printed from leaves the checkout as committed
 The destination here is a clone of a local repository, so the script fetches from that and needs no
 network. tests/live_checkout_protocol.py clones GitHub's."""
 
-import hashlib
 import io
 import json
 import os
@@ -36,25 +36,17 @@ SECOND_TREE = {**FIRST_TREE, "specs/src/schemas/Agent.json": b'{"type": "object"
 
 def sdk_bundle(test, protocol, tree):
     """An SDK bundle whose artifacts.json records protocol, and the printed tree it carries: tree,
-    Protocol's files by their paths from its root, packed and recorded as the SDK packs them."""
+    Protocol's files by their paths from its root, in one archive of files alone, as the SDK packs it."""
     bundle = temporary_directory(test)
     archive = bundle / "protocol" / "tree.tar"
     archive.parent.mkdir()
     with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as packed:
-        for path, content in sorted(tree.items()):
+        for path, content in tree.items():
             member = tarfile.TarInfo(path)
             member.size = len(content)
-            member.mode = 0o644
             packed.addfile(member, io.BytesIO(content))
-    recorded = {"path": "protocol/tree.tar", "files": len(tree), "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
-    (bundle / "artifacts.json").write_text(json.dumps({"protocol": {"commit": protocol, "tree": recorded}}))
+    (bundle / "artifacts.json").write_text(json.dumps({"protocol": {"commit": protocol, "tree": {"path": "protocol/tree.tar"}}}))
     return bundle
-
-
-def rewrite_manifest(bundle, change):
-    manifest = json.loads((bundle / "artifacts.json").read_text())
-    change(manifest["protocol"])
-    (bundle / "artifacts.json").write_text(json.dumps(manifest))
 
 
 def run_script(*arguments):
@@ -130,45 +122,13 @@ class CheckoutProtocol(PrintedProtocol):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout), self.first)
 
-    def test_refuses_a_bundle_that_carries_no_printed_tree(self):
+    def test_refuses_a_bundle_whose_manifest_records_no_printed_tree(self):
         bundle = sdk_bundle(self, self.first, FIRST_TREE)
-        rewrite_manifest(bundle, lambda protocol: protocol.pop("tree"))
+        (bundle / "artifacts.json").write_text(json.dumps({"protocol": {"commit": self.first}}))
         destination = temporary_directory(self) / "protocol"
         result = run_script(bundle, destination)
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"{bundle}/artifacts.json records no printed Protocol tree; lock an SDK whose bundles carry one", result.stderr)
-        self.assertFalse(destination.exists())
-
-    def test_refuses_a_bundle_that_lacks_the_tree_its_manifest_records(self):
-        bundle = sdk_bundle(self, self.first, FIRST_TREE)
-        (bundle / "protocol" / "tree.tar").unlink()
-        destination = temporary_directory(self) / "protocol"
-        result = run_script(bundle, destination)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(f"{bundle}/protocol/tree.tar, the printed Protocol tree {bundle}/artifacts.json records, does not exist", result.stderr)
-        self.assertFalse(destination.exists())
-
-    def test_refuses_a_tree_whose_digest_is_not_the_manifests(self):
-        bundle = sdk_bundle(self, self.first, FIRST_TREE)
-        recorded = "0" * 64
-        rewrite_manifest(bundle, lambda protocol: protocol["tree"].update(sha256=recorded))
-        actual = hashlib.sha256((bundle / "protocol" / "tree.tar").read_bytes()).hexdigest()
-        destination = temporary_directory(self) / "protocol"
-        result = run_script(bundle, destination)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(
-            f"{bundle}/protocol/tree.tar is not the printed Protocol tree {bundle}/artifacts.json records: its sha256 is {actual}, and the manifest's {recorded}",
-            result.stderr,
-        )
-        self.assertFalse(destination.exists())
-
-    def test_refuses_a_tree_whose_file_count_is_not_the_manifests(self):
-        bundle = sdk_bundle(self, self.first, FIRST_TREE)
-        rewrite_manifest(bundle, lambda protocol: protocol["tree"].update(files=len(FIRST_TREE) + 1))
-        destination = temporary_directory(self) / "protocol"
-        result = run_script(bundle, destination)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(f"{bundle}/protocol/tree.tar holds {len(FIRST_TREE)} files, and {bundle}/artifacts.json counts {len(FIRST_TREE) + 1}", result.stderr)
         self.assertFalse(destination.exists())
 
     def test_refuses_a_directory_that_is_no_bundle(self):

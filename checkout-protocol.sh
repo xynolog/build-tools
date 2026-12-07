@@ -3,6 +3,10 @@
 # commit the SDK bundle records it was built from, and lay over it the bundle's printed tree: the
 # files Protocol's printer writes of its definitions. A product that pins no Protocol of its own
 # reads Protocol's files there: the SDK its upstream.lock.json names decides which Protocol that is.
+#
+# The bundle is one the SDK's verify-artifact-bundle.py has passed, as prepare-sdk-artifacts.sh
+# prints and sdk's upstream.yml hands over as sdk-artifacts. That verifier checks the tree's digest,
+# file count and members; this script checks none of them.
 set -euo pipefail
 
 [[ $# -eq 2 ]] || { echo "Usage: $0 <SDK bundle directory> <destination>" >&2; exit 2; }
@@ -11,30 +15,17 @@ destination="$2"
 manifest="$bundle/artifacts.json"
 [[ -f "$manifest" ]] || { echo "$manifest does not exist" >&2; exit 2; }
 
-# The tree is checked before the checkout moves, so a refused bundle leaves the destination as it was.
+# Before the checkout moves, so a bundle with no tree leaves the destination as it was.
 recorded="$(python3 - "$manifest" <<'PY'
-import hashlib
 import json
 import sys
-import tarfile
-from pathlib import Path
 
-manifest = Path(sys.argv[1])
-protocol = json.loads(manifest.read_text())["protocol"]
+manifest = sys.argv[1]
+with open(manifest) as stream:
+    protocol = json.load(stream)["protocol"]
 if "tree" not in protocol:
     sys.exit(f"{manifest} records no printed Protocol tree; lock an SDK whose bundles carry one")
-tree = protocol["tree"]
-archive = manifest.parent / tree["path"]
-if not archive.is_file():
-    sys.exit(f"{archive}, the printed Protocol tree {manifest} records, does not exist")
-digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-if digest != tree["sha256"]:
-    sys.exit(f"{archive} is not the printed Protocol tree {manifest} records: its sha256 is {digest}, and the manifest's {tree['sha256']}")
-with tarfile.open(archive, "r:") as members:
-    files = len(members.getmembers())
-if files != tree["files"]:
-    sys.exit(f"{archive} holds {files} files, and {manifest} counts {tree['files']}")
-print(protocol["commit"], tree["path"], sep="\t")
+print(protocol["commit"], protocol["tree"]["path"], sep="\t")
 PY
 )"
 IFS=$'\t' read -r commit tree <<< "$recorded"
