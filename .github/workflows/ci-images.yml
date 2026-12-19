@@ -1,0 +1,84 @@
+name: CI's images
+
+# What CI's jobs pull from ghcr.io/xynolog/ci-build-tools is written here and
+# nowhere else: a copy of each image ci-images/ lists, whole and under its
+# upstream digest, and each image ci-images.json builds once. A push to main
+# writes what the package lacks, so one that changes no image asks ghcr.io
+# alone. Nothing is deleted: a repository's pin of build-tools may name an
+# image the list has since dropped.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A run that has started is never cancelled. One that waits for it gives way to
+# a newer one, which writes what both would.
+concurrency:
+  group: ci-images
+
+jobs:
+  missing:
+    name: The images with no copy yet
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      images: ${{ steps.missing.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: missing
+        run: |
+          images="$(python3 copy-ci-images.py missing)"
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  copy:
+    name: Copy ${{ matrix.image }}
+    needs: missing
+    if: needs.missing.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        image: ${{ fromJSON(needs.missing.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: python3 copy-ci-images.py copy '${{ matrix.image }}'
+
+  # On each platform somebody runs them on: CI's, and a laptop's.
+  built:
+    name: The images built once, on ${{ matrix.runner }}
+    needs: [missing, copy]
+    if: ${{ !cancelled() && needs.missing.result == 'success' && needs.copy.result != 'failure' }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: python3 ci-images.py --root . publish

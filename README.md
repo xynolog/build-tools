@@ -19,7 +19,14 @@ repository takes a fix by moving its pin.
 | `ocaml/toolchain.json` | The OCaml toolchain's pins: the compiler, dune, ocamlformat, the opam repository, dune's overlay and xynolog's (xynolog/opam-overlay), and the image they are built on. Nothing else states them | Read by the three scripts below |
 | `ocaml/check-toolchain.py` | Holds each dune project it is given to those pins, and names every one that disagrees | `python3 build-tools/ocaml/check-toolchain.py <project>...`, or `--base-image` for the pinned image |
 | `ocaml/opam-overlay.py` | Derives xynolog/opam-overlay: for each package version whose archive is off GitHub, the opam file the pinned repositories give with only its url's src rewritten to an asset of the overlay's `archives` release, named by its checksum, and the overlay's `NOTICE.md`. Holds each dune project to listing the pinned overlay first with every locked source on GitHub, and the pinned overlay to its derivation. dune reads no mirrors, so this is how a lock fetches only from GitHub | `python3 build-tools/ocaml/opam-overlay.py projects <project>...`, `sources <lock directory>...`, `check`, or `add <overlay checkout> <name.version>...` |
-| `ocaml/toolchain-image.sh` | Checks the projects with both scripts above, then tags the toolchain's image (`ocaml/Dockerfile`) `xynolog-ocaml-toolchain`. It builds the image from the pinned base only when none has the tag that the Dockerfile and the pins digest to, so an image a CI job loaded from its cache is used as it is | `bash build-tools/ocaml/toolchain-image.sh <project>...`, or `--tag` for that tag |
+| `ocaml/toolchain-image.sh` | Checks the projects with both scripts above, then tags the toolchain's image (`ocaml/Dockerfile`) `xynolog-ocaml-toolchain`. The image is one `ci-images.py` builds once, in `ghcr.io/xynolog/ci-build-tools` | `bash build-tools/ocaml/toolchain-image.sh <project>...`, or `--tag` for the image's reference |
+| `ci-images.py` | Gives a repository every container image its CI uses from `ghcr.io/xynolog`, as its `ci-images.json` declares them: the copy of an upstream image, or an image built once for each change of what it is made from. `check` fails on an image a file names any other way, and on a distribution's mirror or opam asked outside an image built once | `python3 build-tools/ci-images.py --root . copy <name>`, `built <name>`, `publish` on a push to main, and `check` |
+| `ci-images/` | The upstream images that are copied, each with its digest and licence: `floating/`, whose digests Dependabot refreshes, and `pinned/`, whose digests another file owns | Read by `ci-images.py`. An image, or a version of one, is listed here before a repository's CI moves to it |
+
+`.github/workflows/ci-images.yml` writes the public package
+`ghcr.io/xynolog/ci-build-tools` on a push to `main`: the copies
+(`copy-ci-images.py`) and the OCaml toolchain's image. Only Linux images are
+copied, and only those whose licence lets them be passed on.
 
 Only what at least two repositories run belongs here. `tests/` holds the
 scripts' own tests; CI runs them, `tests/live_osv_scanner.py` against the real

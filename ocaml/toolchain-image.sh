@@ -2,45 +2,28 @@
 # toolchain-image.sh PROJECT...: hold each dune project to the OCaml
 # toolchain's pins (check-toolchain.py) and to building through the pinned
 # opam overlay with every locked source on GitHub (opam-overlay.py), then tag
-# the toolchain's image
-# xynolog-ocaml-toolchain. The image is built only from this directory's
-# Dockerfile and toolchain.json, so it is tagged by their digest too, and
-# built from the pinned base only when no image has that tag: one an earlier
-# run built, or a CI job loaded from its cache, is used as it is. Its
-# apt packages are those of the build that made it, until the pins change.
+# the toolchain's image xynolog-ocaml-toolchain. ci-images.json declares the
+# image, and ci-images.py makes sure the engine has it: built once for each
+# change of the Dockerfile, the pins and the base, and pulled after. Its apt
+# packages are those of the build that made it, until one of those changes.
 #
-# toolchain-image.sh --tag prints that tag.
+# toolchain-image.sh --tag prints the image's reference.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-
-image_tag() {
-  python3 - "$HERE/Dockerfile" "$HERE/toolchain.json" <<'PYTHON'
-import hashlib
-import sys
-digest = hashlib.sha256()
-for path in sys.argv[1:]:
-    digest.update(hashlib.sha256(open(path, 'rb').read()).digest())
-print('xynolog-ocaml-toolchain:' + digest.hexdigest()[:16])
-PYTHON
-}
+TOOLS="$(dirname "$HERE")"
 
 if [[ "$*" == --tag ]]; then
-  image_tag
-  exit
+  exec python3 "$TOOLS/ci-images.py" --root "$TOOLS" tag ocaml-toolchain
 fi
 if (($# == 0)) || [[ " $* " == *' --tag '* ]]; then
   echo 'Usage: toolchain-image.sh PROJECT... | --tag' >&2
   exit 2
 fi
 
-source "$HERE/../container-runtime.sh"
+source "$TOOLS/container-runtime.sh"
 python3 "$HERE/check-toolchain.py" "$@"
 python3 "$HERE/opam-overlay.py" projects "$@"
+IMAGE="$(python3 "$TOOLS/ci-images.py" --root "$TOOLS" built ocaml-toolchain)"
 RUNTIME="$(detect_container_runtime)"
-IMAGE="$(image_tag)"
-if ! "$RUNTIME" image inspect "$IMAGE" >/dev/null 2>&1; then
-  "$RUNTIME" build --build-arg "BASE_IMAGE=$(python3 "$HERE/check-toolchain.py" --base-image)" \
-    --tag "$IMAGE" --file "$HERE/Dockerfile" "$HERE"
-fi
 "$RUNTIME" image tag "$IMAGE" xynolog-ocaml-toolchain
