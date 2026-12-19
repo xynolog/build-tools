@@ -1,0 +1,19 @@
+{
+  "package": "ci-build-tools",
+  "pulls": {
+    "ocaml": {"command": ["python3", "ocaml/check-toolchain.py", "--base-image"], "image": "{}"}
+  },
+  "builds": {
+    "ocaml-toolchain": {
+      "dockerfile": "ocaml/Dockerfile",
+      "inputs": ["ocaml/toolchain.json"],
+      "images": {"BASE_IMAGE": "ocaml"}
+    }
+  },
+  "elsewhere": {
+    "ci-images.py": "Its description shows a declaration.",
+    "ocaml/toolchain.json": "It owns the version of the OCaml image's base.",
+    "ci-images/*/Dockerfile": "The list of upstream images the copies are made from.",
+    "tests/*": "The scripts' own tests name images to refuse."
+  }
+}

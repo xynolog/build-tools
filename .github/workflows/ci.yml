@@ -70,13 +70,36 @@ jobs:
           cp make-help.awk test_make_help.py "$consumer/build-tools/"
           python3 "$consumer/build-tools/test_make_help.py" --root "$consumer" --list '<thing>=THINGS' -v
 
+  # The container images the repositories' CI pulls (ci-images/) and builds
+  # once (ci-images.json). A pull request checks and builds, and pushes
+  # nothing: ci-images.yml does, on a push to main.
+  ci-images:
+    name: CI's images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: No file names an image but as ci-images.json declares it
+        run: python3 ci-images.py --root . check
+      - name: Each listed image with no copy yet is there to copy
+        run: python3 copy-ci-images.py check
+      - name: The OCaml toolchain's image is in its package, or builds
+        run: python3 ci-images.py --root . built ocaml-toolchain
+
   # What the ruleset requires. It waits for every other job, a census holds
   # that list to the workflow's jobs, and it fails when any of them failed or
   # was cancelled. A job skipped by its own condition passes.
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, scripts]
+    needs: [dco, labels, scripts, ci-images]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

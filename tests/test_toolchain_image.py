@@ -1,7 +1,6 @@
-"""toolchain-image.sh tags the toolchain's image by what it is built from, and builds it only when no image has that tag."""
+"""toolchain-image.sh holds the projects to the pins, then tags the image ci-images.py gives it."""
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -21,7 +20,9 @@ class ToolchainImage(unittest.TestCase):
         # A copy of the scripts, so a test can change what the image is built from.
         self.tools = base / "build-tools"
         shutil.copytree(ROOT / "ocaml", self.tools / "ocaml")
-        shutil.copy(ROOT / "container-runtime.sh", self.tools)
+        shutil.copytree(ROOT / "ci-images", self.tools / "ci-images")
+        for name in ("container-runtime.sh", "ci-images.py", "ci-images.json", "ci_registry.py"):
+            shutil.copy(ROOT / name, self.tools)
         self.script = self.tools / "ocaml" / "toolchain-image.sh"
         self.project = pinned_project(base, "project")
         self.bin = base / "bin"
@@ -33,7 +34,7 @@ class ToolchainImage(unittest.TestCase):
         docker = self.bin / "docker"
         docker.write_text(
             f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.log}"\n'
-            f'if [ "$1 $2" = "image inspect" ]; then test -e "{self.images}/$3"; fi\n')
+            f'if [ "$1 $2" = "image inspect" ]; then test -e "{self.images}/$(basename "$3")"; fi\n')
         docker.chmod(0o755)
         self.env = {**os.environ, "PATH": f"{self.bin}:/usr/bin:/bin", "CONTAINER_RUNTIME": "docker"}
 
@@ -50,32 +51,16 @@ class ToolchainImage(unittest.TestCase):
         return [line for line in self.log.read_text().splitlines() if line != "info"]
 
     def test_the_tag_names_the_toolchain_image(self):
-        self.assertRegex(self.tag(), r"^xynolog-ocaml-toolchain:[0-9a-f]{16}$")
-        self.assertEqual(self.tag(), self.tag())
+        self.assertRegex(self.tag(), r"^ghcr\.io/xynolog/ci-build-tools:ocaml-toolchain-(amd64|arm64)-[0-9a-f]{16}$")
 
-    def test_every_file_the_image_is_built_from_moves_the_tag(self):
-        dockerfile = (self.tools / "ocaml" / "Dockerfile").read_text()
-        copied = [source for line in dockerfile.splitlines()
-                  if (match := re.match(r"(?:COPY|ADD)\s+(?:--\S+\s+)*(.+)", line))
-                  for source in match.group(1).split()[:-1]]
-        self.assertTrue(copied)
-        for name in ["Dockerfile", *copied]:
-            before = self.tag()
-            with (self.tools / "ocaml" / name).open("a") as file:
-                file.write("\n")
-            self.assertNotEqual(self.tag(), before, name)
+    def test_the_pins_move_the_tag(self):
+        before = self.tag()
+        pins = self.tools / "ocaml" / "toolchain.json"
+        pins.write_text(pins.read_text().replace('"ocamlformat": "', '"ocamlformat": "9'))
+        self.assertNotEqual(self.tag(), before)
 
-    def test_an_absent_image_is_built_under_its_tag(self):
-        result = self.run_script(str(self.project))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.calls()
-        self.assertEqual(calls[0], f"image inspect {self.tag()}")
-        self.assertTrue(calls[1].startswith("build "), calls)
-        self.assertIn(f"--tag {self.tag()} ", calls[1])
-        self.assertEqual(calls[2:], [f"image tag {self.tag()} xynolog-ocaml-toolchain"])
-
-    def test_a_present_image_is_used_as_it_is(self):
-        (self.images / self.tag()).touch()
+    def test_the_image_is_tagged_for_the_projects(self):
+        (self.images / self.tag().split("/")[-1]).touch()
         result = self.run_script(str(self.project))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [f"image inspect {self.tag()}",

@@ -1,6 +1,6 @@
 # The OCaml toolchain's image: the pinned base, with the pinned opam repository
-# and dune. toolchain-image.sh builds it, with this directory as its context,
-# and tags it by a digest of this file and of each file it copies.
+# and dune. ci-images.json names what it is made from, which is all the build
+# is handed.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 USER root
@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     python3 build-essential pkg-config libgmp-dev libssl-dev openssl ca-certificates git curl \
     && rm -rf /var/lib/apt/lists/*
 USER opam
-COPY --chown=opam:opam toolchain.json /tmp/xynolog-ocaml-toolchain.json
+COPY --chown=opam:opam ocaml/toolchain.json /tmp/xynolog-ocaml-toolchain.json
 RUN python3 - <<'PYTHON'
 import json
 import subprocess
