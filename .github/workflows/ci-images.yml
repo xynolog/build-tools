@@ -13,7 +13,8 @@ on:
 permissions:
   contents: read
 
-# A run is never cancelled, and the next waits for it.
+# A run that has started is never cancelled. One that waits for it gives way to
+# a newer one, which writes what both would.
 concurrency:
   group: ci-images
 

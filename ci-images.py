@@ -157,7 +157,10 @@ class Build:
     def base(self, image: ci_registry.Image) -> str:
         """Where the build reads an image from. One build-tools lists but has not copied yet, as in the pull
         request that lists it, is read from upstream: by its digest, so it is the same image."""
-        return image.upstream if ci_registry.published(image.copy) is None else image.pinned_copy
+        if ci_registry.published(image.copy) is None:
+            print(f"{image.upstream} has no copy yet, so it is read from its own registry", file=sys.stderr)
+            return image.upstream
+        return image.pinned_copy
 
     def build(self, runtime: str) -> None:
         arguments = {**{name: self.base(image) for name, image in self.images.items()}, **self.values}
@@ -210,7 +213,10 @@ WORD = re.compile(r"""(?:"[^"]*"|'[^']*'|[^\s"'])+""")
 # The engine's options that take no value; every other one takes the next word.
 FLAGS = {"--rm", "-d", "--detach", "-i", "--interactive", "-t", "--tty", "-it", "-ti", "--init", "--privileged",
          "--read-only", "-q", "--quiet"}
-IMAGE_ARGUMENT = re.compile(r"""--build-arg[\s=]["']?\w*IMAGE\w*=["']?([^\s"'$][^\s"']*)""")
+# A variable whose name says it holds an image: one given as name:tag, however the
+# language writes it, or any one a shell or a build argument is given.
+HELD = re.compile(r"""\b\w*image["']?\s*[:=]\s*["']?([a-z0-9][a-z0-9._/-]*:[\w${(][^\s"'`,]*)"""
+                  r"""|(?:^|[\s;"'])\w*IMAGE=["']?([a-z0-9][a-z0-9._/-]*)(?=["'\s]|$)""", re.I)
 OURS = ("xynolog-", f"{ci_registry.OWNER}/")
 YAML_IMAGE = re.compile(r"""\s*(?:-\s+)?(?:container|image):\s+["']?([^\s"']+)|.*uses:\s+docker://(\S+)""")
 BUILDX = re.compile(r"(\s*)-?\s*uses:\s+docker/setup-buildx-action")
@@ -335,9 +341,9 @@ def in_commands(text: str, yaml: bool) -> Iterator[Finding]:
             image = engine_image(f"{called[1]} {folded(text, number)}" if yaml else called[1])
             if image is not None and not is_given(image):
                 yield Finding(number, f"runs or pulls the image {image}")
-        for image in IMAGE_ARGUMENT.findall(line):
-            if not is_given(image):
-                yield Finding(number, f"hands a build the image {image}")
+        for tagged, bare in HELD.findall(line):
+            if not is_given(tagged or bare):
+                yield Finding(number, f"holds the image {tagged or bare}")
 
 
 def listed_names() -> re.Pattern:

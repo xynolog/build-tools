@@ -202,6 +202,7 @@ class BuiltOnce(Repository):
         tag = self.tag()
         self.run_tool("built", "tools")
         self.assertIn(f"--build-arg PYTHON_IMAGE=python:3.12-bookworm@{DIGEST} ", self.engine_calls()[1])
+        self.assertIn(f"python:3.12-bookworm@{DIGEST} has no copy yet", self.said.getvalue())
         self.calls.unlink()
         self.hold(self.registry, PYTHON.split("@")[0])
         self.run_tool("built", "tools")
@@ -284,6 +285,16 @@ class NothingElse(Repository):
         self.refused("a.sh", 'in_container "node:$NODE_MAJOR-bookworm" true\n', "node:$")
         self.refused("a.sh", "in_container node:26-bookworm true\n", "node:26-bookworm")
         self.refused("a.py", 'run("docker.io/library/debian:trixie-slim")\n', "debian:trixie-slim")
+
+    def test_an_image_held_in_a_variable_is_refused(self):
+        for line in ("IMAGE=redis:8", "REDIS_IMAGE=redis", 'local image="redis:$VERSION"', 'IMAGE = "redis:8"',
+                     'docker build --build-arg REDIS_IMAGE=redis:8 .', 'docker build --build-arg "IMAGE=redis" .'):
+            self.refused("a.sh", line + '\ndocker run "$IMAGE"\n', "line 1", "redis")
+        self.refused(".github/workflows/a.yml", "env:\n  REDIS_IMAGE: redis:8\n", "line 2", "redis:8")
+
+    def test_a_variable_that_is_given_its_image_passes(self):
+        self.allowed("a.sh", 'IMAGE="$(image python)"\nIMAGE=xynolog-sdk-conformance\nIMAGE=""\nIMAGE_COUNT=3\n'
+                             "image = find(images)\n")
 
     def test_a_script_that_is_given_its_image_passes(self):
         self.allowed("a.sh", 'docker run --rm "${options[@]}" --name redis "$image" true\n'
