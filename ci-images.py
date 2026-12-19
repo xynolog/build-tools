@@ -220,7 +220,7 @@ HELD = re.compile(r"""\b\w*image["']?\s*[:=]\s*["']?([a-z0-9][a-z0-9._/-]*:[\w${
 OURS = ("xynolog-", f"{ci_registry.OWNER}/")
 YAML_IMAGE = re.compile(r"""\s*(?:-\s+)?(?:container|image):\s+["']?([^\s"']+)|.*uses:\s+docker://(\S+)""")
 BUILDX = re.compile(r"(\s*)-?\s*uses:\s+docker/setup-buildx-action")
-MIRROR = re.compile(r"""(?:^|[\s;&|("'`])(apt-get|apt|apk|opam)\s+(?:(?:-\S+|\S+=\S+)\s+)*"""
+MIRROR = re.compile(r"""(?:^|[\s;&|("'`])(apt-get|apt|apk|opam)\s+(?:(?:-\S+|[^\s=-][^\s=]*=\S+)\s+)*"""
                     r"""(?:update|install|add|upgrade|dist-upgrade|init|repository\s+(?:add|set-url)|switch\s+create)\b""")
 
 

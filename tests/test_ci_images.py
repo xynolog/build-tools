@@ -331,6 +331,13 @@ class NothingElse(Repository):
             self.refused("a.sh", command + "\n", "line 1", command.split()[0] if "sudo" not in command else "apt")
         self.refused("Dockerfile", "ARG IMAGE\nFROM ${IMAGE}\nRUN apk add jq\n", "line 3")
 
+    def test_a_long_line_of_options_is_read_at_once(self):
+        # In a process of its own: a match that backtracks holds this one past any timeout.
+        for option in ("-a=b ", "!==! "):
+            subprocess.run([sys.executable, "-c", "import runpy, sys; runpy.run_path(sys.argv[1])['MIRROR'].search(sys.argv[2])",
+                            ROOT / "ci-images.py", "apt " + option * 60], check=True, timeout=10,
+                           env={"PYTHONPATH": str(ROOT)})
+
     def test_an_exception_names_a_path_and_a_reason_and_is_needed(self):
         self.write("clean-room.sh", "docker run redis:8\n")
         self.declaration["elsewhere"] = {"clean-*.sh": "The clean room resolves from the registries by design."}
