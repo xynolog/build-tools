@@ -1,12 +1,23 @@
 """opam-overlay.py derives each overlay entry from its upstream opam file, rewriting only the url's src, and
-holds a dune project to building through the pinned overlay with every locked source on GitHub."""
+holds a dune project to building through the pinned overlay with every locked source on GitHub.
 
+The pinned repositories it reads are served here by git's own HTTP server, behind a GitHub that
+refuses the requests a test says it does."""
+
+import contextlib
+import http.server
 import importlib.util
+import io
+import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from test_checkout_commit import GIT_ENV, git, temporary_directory
 
 OCAML = Path(__file__).resolve().parents[1] / "ocaml"
 SCRIPT = OCAML / "opam-overlay.py"
@@ -91,6 +102,145 @@ class Differences(unittest.TestCase):
         found = overlay.differences(self.root, {"fix.1": moved})
         self.assertIn("fix.1: its archive is on GitHub (https://github.com/fpottier/fix/archive/1.tar.gz), "
                       "so its entry serves nothing", found)
+
+
+class GitHub(http.server.ThreadingHTTPServer):
+    """The git repositories under a directory, served over HTTP but for the requests it refuses."""
+
+    def __init__(self, repositories):
+        super().__init__(("127.0.0.1", 0), Request)
+        self.repositories = repositories
+        self.refuses = lambda path: False
+        self.refused = []
+
+
+class Request(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if self.server.refuses(path):
+            self.server.refused.append(path)
+            self.send_error(503, "Backend.max_conn reached")
+            return
+        answered = subprocess.run(
+            ["git", "http-backend"],
+            input=self.rfile.read(int(self.headers.get("Content-Length", 0))),
+            env={**GIT_ENV, "GIT_PROJECT_ROOT": str(self.server.repositories), "GIT_HTTP_EXPORT_ALL": "1",
+                 "REQUEST_METHOD": self.command, "PATH_INFO": path, "QUERY_STRING": query,
+                 "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                 "HTTP_CONTENT_ENCODING": self.headers.get("Content-Encoding", ""),
+                 "GIT_PROTOCOL": self.headers.get("Git-Protocol", "")},
+            capture_output=True, check=True).stdout
+        head, body = answered.split(b"\r\n\r\n", 1)
+        headers = dict(line.split(": ", 1) for line in head.decode().split("\r\n"))
+        self.send_response(int(headers.pop("Status", "200").split()[0]))
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_POST = do_GET
+
+    def log_message(self, *arguments):
+        pass
+
+
+class PinnedRepositories(unittest.TestCase):
+    """check and add, over an overlay of fix.1 and the pinned repositories GitHub serves."""
+
+    def setUp(self):
+        self.github = GitHub(temporary_directory(self))
+        self.addCleanup(self.github.server_close)
+        serving = threading.Thread(target=self.github.serve_forever)
+        serving.start()
+        self.addCleanup(serving.join)
+        self.addCleanup(self.github.shutdown)
+        config = temporary_directory(self) / "gitconfig"
+        config.write_text(f'[url "http://127.0.0.1:{self.github.server_port}/"]\n  insteadOf = https://github.com/\n')
+        self.slept = []
+        entry = overlay.Entry("fix.1", UPSTREAM)
+        self.files = {"packages/fix/fix.1/opam": entry.opam, "NOTICE.md": overlay.notice([entry])}
+        for patch in (mock.patch.dict(os.environ, {**GIT_ENV, "GIT_CONFIG_GLOBAL": str(config)}),
+                      mock.patch.object(overlay.time, "sleep", self.slept.append)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.pin(dune={}, opam={"packages/fix/fix.1/opam": UPSTREAM})
+
+    def commit(self, name, files):
+        repository = self.github.repositories / f"{name}.git"
+        repository.mkdir(parents=True, exist_ok=True)
+        git("init", "-q", cwd=repository)
+        for path, text in {"repo": 'opam-version: "2.0"\n', **files}.items():
+            (repository / path).parent.mkdir(parents=True, exist_ok=True)
+            (repository / path).write_text(text)
+        git("add", ".", cwd=repository)
+        git("commit", "-q", "--allow-empty", "-m", "pinned", cwd=repository)
+        return git("rev-parse", "HEAD", cwd=repository)
+
+    def pin(self, *, dune, opam):
+        """Pin the overlay's files, and each opam repository's, as the commits GitHub serves."""
+        for patch in (mock.patch.dict(overlay.PINS, xynologOverlay=self.commit("xynolog/opam-overlay", self.files)),
+                      mock.patch.object(overlay, "UPSTREAMS", [
+                          (name, self.commit(name, files))
+                          for name, files in (("ocaml-dune/opam-overlays", dune), ("ocaml/opam-repository", opam))])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_main(self, *arguments):
+        """What it prints, and what it says went wrong: the message it exits with, or None."""
+        printed, failure = io.StringIO(), None
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+            try:
+                overlay.main([str(argument) for argument in arguments])
+            except SystemExit as stopped:
+                failure = stopped.code
+        return printed.getvalue(), failure
+
+    def test_check_passes_on_an_overlay_the_pinned_repositories_derive(self):
+        printed, failure = self.run_main("check")
+        self.assertIsNone(failure, printed)
+        self.assertEqual(printed, "The pinned opam overlay is what the pinned opam repositories derive\n")
+        self.assertEqual(self.slept, [])
+
+    def test_check_names_an_entry_its_pinned_file_does_not_derive(self):
+        self.pin(dune={}, opam={"packages/fix/fix.1/opam": UPSTREAM.replace("LGPL-2.0-only", "ISC")})
+        printed, failure = self.run_main("check")
+        self.assertEqual(failure, 1)
+        self.assertIn("fix.1: its entry is not the pinned opam file", printed)
+
+    def test_the_first_repository_that_has_a_version_gives_its_file(self):
+        self.pin(dune={"packages/fix/fix.1/opam": UPSTREAM},
+                 opam={"packages/fix/fix.1/opam": UPSTREAM.replace("LGPL-2.0-only", "ISC")})
+        printed, failure = self.run_main("check")
+        self.assertIsNone(failure, printed)
+
+    def test_a_version_neither_repository_has_is_named(self):
+        self.files["packages/fix/fix.2/opam"] = UPSTREAM
+        self.pin(dune={}, opam={})
+        self.assertEqual(self.run_main("check")[1], "fix.2: neither pinned repository has it")
+
+    def test_add_writes_the_entry_the_pinned_file_derives(self):
+        checkout = temporary_directory(self)
+        printed, failure = self.run_main("add", checkout, "fix.1")
+        self.assertIsNone(failure, printed)
+        for path, text in self.files.items():
+            self.assertEqual((checkout / path).read_text(), text)
+
+    def test_a_repository_refused_once_is_asked_again(self):
+        self.github.refuses = lambda path: path not in self.github.refused
+        printed, failure = self.run_main("check")
+        self.assertIsNone(failure, printed)
+        self.assertEqual({path.split(".git/")[0] for path in self.github.refused},
+                         {"/xynolog/opam-overlay", "/ocaml-dune/opam-overlays", "/ocaml/opam-repository"})
+        self.assertIn("https://github.com/ocaml/opam-repository.git did not give", printed)
+        self.assertIn("The requested URL returned error: 503\nAsking again in 2 s", printed)
+
+    def test_a_repository_that_goes_on_refusing_fails_with_its_address_and_status(self):
+        self.github.refuses = lambda path: path.startswith("/ocaml/opam-repository.git/")
+        _, failure = self.run_main("check")
+        self.assertIn(f"https://github.com/ocaml/opam-repository.git did not give {overlay.UPSTREAMS[1][1]}: ", failure)
+        self.assertIn("The requested URL returned error: 503", failure)
+        self.assertIn("It was asked 6 times", failure)
+        self.assertEqual(self.slept, [2, 4, 8, 16, 32])
 
 
 class Projects(unittest.TestCase):
