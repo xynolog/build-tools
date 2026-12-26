@@ -24,13 +24,13 @@ opam-overlay.py check  names each entry of the pinned overlay, and its
 opam-overlay.py add OVERLAY NAME.VERSION...  writes those package versions'
   entries, and NOTICE.md, into the overlay checkout OVERLAY.
 """
+import contextlib
 import json
 import re
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -39,6 +39,7 @@ UPSTREAMS = [('ocaml-dune/opam-overlays', PINS['duneOverlay']),
              ('ocaml/opam-repository', PINS['opamRepository'])]
 REPOSITORY = 'https://github.com/xynolog/opam-overlay'
 RELEASE = REPOSITORY + '/releases/download/archives/'
+FETCH_TRIES = 6
 GITHUB_HOSTS = {'github.com', 'raw.githubusercontent.com'}
 # Strongest first, as opam orders hashes.
 HASHES = ['sha512', 'sha256', 'md5']
@@ -160,17 +161,49 @@ def project_failures(root):
     return found + off_github(root / 'dune.lock')
 
 
-def upstream_opam(nv):
+def git(repository, *arguments):
+    return subprocess.run(['git', '-C', repository, *arguments], check=True, stdout=subprocess.PIPE).stdout
+
+
+def fetch(repository, url, commit):
+    """Fetches the commit alone into the git repository.
+
+    GitHub now and then refuses a request it serves moments later. git's exit
+    status is the same for every failure, so each one is asked again, after
+    2 s and then twice as long each time, about a minute in all. A server that
+    sends nothing for a minute has failed too. No filter leaves files out: git
+    would ask for each of those by itself, as it is read, outside this.
+    """
+    for left in reversed(range(FETCH_TRIES)):
+        fetched = subprocess.run(['git', '-C', repository, '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=60',
+                                  'fetch', '--quiet', '--depth', '1', url, commit],
+                                 stderr=subprocess.PIPE, text=True)
+        if fetched.returncode == 0:
+            return
+        failure = f'{url} did not give {commit}: {fetched.stderr.strip()}'
+        if not left:
+            raise SystemExit(f'{failure}\nIt was asked {FETCH_TRIES} times')
+        wait = 2 ** (FETCH_TRIES - left)
+        print(f'{failure}\nAsking again in {wait} s', file=sys.stderr)
+        time.sleep(wait)
+
+
+@contextlib.contextmanager
+def pinned_upstreams():
+    """A git repository that holds each pinned opam repository's commit."""
+    with tempfile.TemporaryDirectory() as repository:
+        git(repository, 'init', '--quiet')
+        for name, commit in UPSTREAMS:
+            fetch(repository, f'https://github.com/{name}.git', commit)
+        yield repository
+
+
+def upstream_opam(upstreams, nv):
     """The opam file dune picks for NAME.VERSION from the pinned repositories."""
-    name = nv.split('.', 1)[0]
-    for repository, commit in UPSTREAMS:
-        url = f'https://raw.githubusercontent.com/{repository}/{commit}/packages/{name}/{nv}/opam'
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                return response.read().decode()
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
+    path = f"packages/{nv.split('.', 1)[0]}/{nv}/opam"
+    for _, commit in UPSTREAMS:
+        if git(upstreams, 'ls-tree', commit, path):
+            return git(upstreams, 'cat-file', 'blob', f'{commit}:{path}').decode()
     raise SystemExit(f'{nv}: neither pinned repository has it')
 
 
@@ -183,25 +216,25 @@ def report(failures, success):
 
 
 def check():
-    with tempfile.TemporaryDirectory() as checkout:
-        git = ['git', '-C', checkout]
-        subprocess.run(git + ['init', '--quiet'], check=True)
-        subprocess.run(git + ['fetch', '--quiet', '--depth', '1', REPOSITORY + '.git', PINS['xynologOverlay']],
-                       check=True)
-        subprocess.run(git + ['checkout', '--quiet', 'FETCH_HEAD'], check=True)
+    with tempfile.TemporaryDirectory() as checkout, pinned_upstreams() as upstreams:
+        git(checkout, 'init', '--quiet')
+        fetch(checkout, REPOSITORY + '.git', PINS['xynologOverlay'])
+        git(checkout, 'checkout', '--quiet', PINS['xynologOverlay'])
         overlay = Path(checkout)
-        report(differences(overlay, {nv: upstream_opam(nv) for nv in entries_in(overlay)}),
+        report(differences(overlay, {nv: upstream_opam(upstreams, nv) for nv in entries_in(overlay)}),
                'The pinned opam overlay is what the pinned opam repositories derive')
 
 
 def add(overlay, nvs):
-    for nv in nvs:
-        entry = Entry(nv, upstream_opam(nv))
-        if on_github(entry.upstream_src):
-            raise SystemExit(f'{nv}: its archive is on GitHub already ({entry.upstream_src})')
-        entry.path(overlay).parent.mkdir(parents=True, exist_ok=True)
-        entry.path(overlay).write_text(entry.opam)
-    (overlay / 'NOTICE.md').write_text(notice([Entry(nv, upstream_opam(nv)) for nv in entries_in(overlay)]))
+    with pinned_upstreams() as upstreams:
+        for nv in nvs:
+            entry = Entry(nv, upstream_opam(upstreams, nv))
+            if on_github(entry.upstream_src):
+                raise SystemExit(f'{nv}: its archive is on GitHub already ({entry.upstream_src})')
+            entry.path(overlay).parent.mkdir(parents=True, exist_ok=True)
+            entry.path(overlay).write_text(entry.opam)
+        (overlay / 'NOTICE.md').write_text(
+            notice([Entry(nv, upstream_opam(upstreams, nv)) for nv in entries_in(overlay)]))
 
 
 def main(arguments):
