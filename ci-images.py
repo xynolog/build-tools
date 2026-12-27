@@ -2,6 +2,7 @@
 """The container images a repository's CI uses, each from ghcr.io/xynolog.
 
     python3 build-tools/ci-images.py --root . copy <name>     a pulled image's copy
+    python3 build-tools/ci-images.py --root . pulled <name>   that copy, present in the engine
     python3 build-tools/ci-images.py --root . built <name>    an image built once, present in the engine
     python3 build-tools/ci-images.py --root . tag <name>      that image's reference, and nothing done
     python3 build-tools/ci-images.py --root . publish         pushes each built one its package lacks
@@ -30,7 +31,9 @@ The repository declares them in ci-images.json, at its root:
 "pulls" gives each upstream image a name. A version another file owns is read
 by a command, run at the root, whose every line of output makes an image.
 `copy` prints the copy of each (ci_registry.py), and refuses one that
-build-tools' ci-images does not list.
+build-tools' ci-images does not list. `pulled` prints the same, once the
+engine has each: a script that runs one takes it from here, since `docker run`
+gives up at the first download that breaks off.
 
 "builds" are the images made once for each change of what they are made from:
 the Dockerfile, the inputs (paths at the root, * among them), the images and
@@ -38,7 +41,8 @@ values it takes as build arguments, and the platform, which is the machine's
 where none is given. Their digest is the tag in ghcr.io/xynolog/<package>. The
 build is handed those files alone, at their own paths, so it cannot read one
 the tag does not cover. `built` uses the image the engine has, or pulls it; it
-builds it only where ghcr.io says the package has no such tag.
+builds it only where ghcr.io says the package has no such tag. A pull that
+fails is tried again.
 
 `check` reads every file git tracks but prose and lockfiles. A Dockerfile is
 handed its images as arguments with no default, a script gets its images from
@@ -60,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
@@ -174,14 +179,29 @@ class Build:
                    "--file", str(Path(context, self.dockerfile)), context)
 
     def ensure(self, runtime: str) -> None:
-        if subprocess.run([runtime, "image", "inspect", self.reference],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        if present(runtime, self.reference):
             return
         if ci_registry.published(self.reference) is None:
             print(f"ghcr.io has no {self.reference}, so it is built here", file=sys.stderr)
             self.build(runtime)
         else:
-            engine(runtime, "image", "pull", "--platform", self.platform, self.reference)
+            pull_image(runtime, self.platform, self.reference)
+
+
+def present(runtime: str, reference: str) -> bool:
+    return subprocess.run([runtime, "image", "inspect", reference],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def pull_image(runtime: str, on: str, reference: str) -> None:
+    """Has the engine pull an image. It keeps the layers it has when a download breaks off, so each try asks for less."""
+    for left in reversed(range(ci_registry.TRIES)):
+        if subprocess.run([runtime, "image", "pull", "--platform", on, reference], stdout=2).returncode == 0:
+            return
+        if left:
+            print(f"{reference} was not pulled: {left} more tries", file=sys.stderr)
+            time.sleep(2 ** (ci_registry.TRIES - left))
+    raise SystemExit(f"{runtime} image pull failed")
 
 
 def engine(runtime: str, *arguments: str) -> None:
@@ -416,7 +436,7 @@ def main(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, required=True, help="the repository whose ci-images.json is read")
     parsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("copy", "built", "tag"):
+    for command in ("copy", "pulled", "built", "tag"):
         parsers.add_parser(command).add_argument("name")
     for command in ("publish", "check"):
         parsers.add_parser(command)
@@ -424,6 +444,12 @@ def main(argv: list[str]) -> None:
     declaration = Declaration(arguments.root.resolve())
     if arguments.command == "copy":
         print("\n".join(image.pinned_copy for image in declaration.images(arguments.name)))
+    elif arguments.command == "pulled":
+        runtime = detect_runtime()
+        for image in declaration.images(arguments.name):
+            if not present(runtime, image.pinned_copy):
+                pull_image(runtime, f"linux/{ARCHITECTURES[platform.machine()]}", image.pinned_copy)
+            print(image.pinned_copy)
     elif arguments.command == "tag":
         print(Build(declaration, arguments.name).reference)
     elif arguments.command == "built":

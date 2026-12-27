@@ -26,14 +26,17 @@ COPIES = "ghcr.io/xynolog/ci-build-tools"
 PYTHON = f"{COPIES}:python-3.12-bookworm-aaaaaaaaaaaa@{DIGEST}"
 NODE = f"{COPIES}:node-26-bookworm-aaaaaaaaaaaa@{DIGEST}"
 
-# A Docker that has the images named by files in $IMAGES, and lists what a build is handed.
+# A Docker that has the images named by files in $IMAGES, and lists what a build is handed. A download breaks off for
+# each line of $BROKEN.
 ENGINE = """#!/bin/sh
 printf "%s\\n" "$*" >> "$CALLS"
 for last; do :; done
 name="$(printf %s "$last" | tr / _)"
 case "$1 $2" in
   "image inspect") test -e "$IMAGES/$name" ;;
-  "image pull") test -e "$REGISTRY/$name" ;;
+  "image pull")
+    if test -s "$BROKEN"; then sed -i.last 1d "$BROKEN"; exit 1; fi
+    test -e "$REGISTRY/$name" ;;
   build\\ *) (cd "$last" && find . -type f | sort) >> "$CALLS" ;;
 esac
 """
@@ -56,16 +59,19 @@ class Repository(unittest.TestCase):
         self.calls = base / "calls"
         self.images = base / "images"
         self.registry = base / "registry"
+        self.broken = base / "broken"
         for directory in (self.images, self.registry, base / "bin"):
             directory.mkdir()
         engine = base / "bin" / "docker"
         engine.write_text(ENGINE)
         engine.chmod(0o755)
         environment = {"PATH": f"{base / 'bin'}:/usr/bin:/bin", "CONTAINER_RUNTIME": "docker",
-                       "CALLS": str(self.calls), "IMAGES": str(self.images), "REGISTRY": str(self.registry)}
+                       "CALLS": str(self.calls), "IMAGES": str(self.images), "REGISTRY": str(self.registry),
+                       "BROKEN": str(self.broken)}
         self.published = mock.Mock(side_effect=lambda reference: DIGEST if self.held(self.registry, reference) else None)
         for patch in (mock.patch.object(ci_registry, "LISTS", base / "lists"),
                       mock.patch.object(ci_registry, "published", self.published),
+                      mock.patch.object(ci_images.time, "sleep"),
                       mock.patch.dict(os.environ, environment)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -111,6 +117,21 @@ class Repository(unittest.TestCase):
 class Copies(Repository):
     def test_a_name_gives_the_copy_of_the_image_it_stands_for(self):
         self.assertEqual(self.run_tool("copy", "python"), PYTHON)
+
+    def test_a_copy_is_pulled_once_and_a_download_that_breaks_off_is_tried_again(self):
+        self.hold(self.registry, PYTHON)
+        self.broken.write_text("once\ntwice\n")
+        self.assertEqual(self.run_tool("pulled", "python"), PYTHON)
+        self.assertEqual([call.split()[1] for call in self.engine_calls()], ["inspect", "pull", "pull", "pull"])
+        self.calls.unlink()
+        self.hold(self.images, PYTHON)
+        self.assertEqual(self.run_tool("pulled", "python"), PYTHON)
+        self.assertEqual(self.engine_calls(), [f"image inspect {PYTHON}"])
+
+    def test_a_copy_that_never_comes_ends_the_run(self):
+        with self.assertRaisesRegex(SystemExit, "pull failed"):
+            self.run_tool("pulled", "python")
+        self.assertEqual(len(self.engine_calls()), 1 + ci_registry.TRIES)
 
     def test_a_version_is_read_from_its_owner(self):
         self.assertEqual(self.run_tool("copy", "node"), NODE)
@@ -214,6 +235,12 @@ class BuiltOnce(Repository):
         with self.assertRaisesRegex(SystemExit, "does not say"):
             self.run_tool("built", "tools")
         self.assertEqual(self.engine_calls(), [f"image inspect {self.tag()}"])
+
+    def test_a_download_that_breaks_off_is_tried_again(self):
+        self.hold(self.registry, self.tag())
+        self.broken.write_text("once\n")
+        self.assertEqual(self.run_tool("built", "tools"), self.tag())
+        self.assertEqual([call.split()[1] for call in self.engine_calls()], ["inspect", "pull", "pull"])
 
     def test_a_pull_that_fails_builds_nothing(self):
         self.published.side_effect = None
