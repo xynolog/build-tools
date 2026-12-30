@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The container images a repository's CI uses, each from ghcr.io/xynolog.
+"""The container images a repository's CI uses, each from a package of ours on ghcr.io.
 
     python3 build-tools/ci-images.py --root . copy <name>     a pulled image's copy
     python3 build-tools/ci-images.py --root . pulled <name>   that copy, present in the engine
@@ -11,7 +11,7 @@
 The repository declares them in ci-images.json, at its root:
 
     {
-      "package": "ci-sdk",
+      "package": "xynolog/ci-sdk",
       "pulls": {
         "python": "python:3.12-bookworm",
         "rust": {"command": ["sh", "rust/scripts/rust-toolchain.sh"], "image": "rust:{}-bookworm"}
@@ -38,7 +38,8 @@ gives up at the first download that breaks off.
 "builds" are the images made once for each change of what they are made from:
 the Dockerfile, the inputs (paths at the root, * among them), the images and
 values it takes as build arguments, and the platform, which is the machine's
-where none is given. Their digest is the tag in ghcr.io/xynolog/<package>. The
+where none is given. Their digest is the tag in ghcr.io/<package>, which
+names the organization the repository is in: no other's token may write it. The
 build is handed those files alone, at their own paths, so it cannot read one
 the tag does not cover. `built` uses the image the engine has, or pulls it; it
 builds it only where ghcr.io says the package has no such tag. A pull that
@@ -77,6 +78,7 @@ KEYS = {
     "builds": ({"dockerfile", "inputs"}, {"images", "values", "platform"}),
     "values": ({"command", "value"}, set()),
 }
+PACKAGE = re.compile(rf"(?:{'|'.join(ci_registry.OWNERS)})/[a-z0-9][a-z0-9._-]*")
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -92,7 +94,10 @@ class Declaration:
     def __init__(self, root: Path):
         self.root = root
         table = held_to_keys("the declaration", json.loads((root / "ci-images.json").read_text()), "the file")
-        self.package: str = f"{ci_registry.OWNER}/{table['package']}"
+        if not PACKAGE.fullmatch(table["package"]):
+            raise SystemExit(f"ci-images.json: the package is {table['package']!r}, not <organization>/<name>, "
+                             f"the organization one of {', '.join(ci_registry.OWNERS)}")
+        self.package: str = f"{ci_registry.HOST}/{table['package']}"
         self.pulls: dict = table.get("pulls", {})
         self.builds: dict = table.get("builds", {})
         self.elsewhere: dict = table.get("elsewhere", {})
@@ -237,7 +242,8 @@ FLAGS = {"--rm", "-d", "--detach", "-i", "--interactive", "-t", "--tty", "-it", 
 # language writes it, or any one a shell or a build argument is given.
 HELD = re.compile(r"""\b\w*image["']?\s*[:=]\s*["']?([a-z0-9][a-z0-9._/-]*:[\w${(][^\s"'`,]*)"""
                   r"""|(?:^|[\s;"'])\w*IMAGE=["']?([a-z0-9][a-z0-9._/-]*)(?=["'\s]|$)""", re.I)
-OURS = ("xynolog-", f"{ci_registry.OWNER}/")
+PACKAGES = tuple(f"{ci_registry.HOST}/{owner}/" for owner in ci_registry.OWNERS)
+OURS = ("xynolog-", *PACKAGES)
 YAML_IMAGE = re.compile(r"""\s*(?:-\s+)?(?:container|image):\s+["']?([^\s"']+)|.*uses:\s+docker://(\S+)""")
 BUILDX = re.compile(r"(\s*)-?\s*uses:\s+docker/setup-buildx-action")
 MIRROR = re.compile(r"""(?:^|[\s;&|("'`])(apt-get|apt|apk|opam)\s+(?:(?:-\S+|[^\s=-][^\s=]*=\S+)\s+)*"""
@@ -294,7 +300,7 @@ def in_dockerfile(text: str) -> Iterator[Finding]:
         variable = VARIABLE.fullmatch(image)
         if variable:
             return defaults.get(variable[1], True)
-        return not (image in stages or image == "scratch" or image.startswith(f"{ci_registry.OWNER}/"))
+        return not (image in stages or image == "scratch" or image.startswith(PACKAGES))
 
     heredoc = None
     for number, line in commands(text):
@@ -424,7 +430,7 @@ def check(declaration: Declaration) -> None:
         else:
             refused += [f"{path} line {finding.line} {finding.what}" for finding in found]
     if refused:
-        raise SystemExit("\n".join([*refused, "CI's images come from ghcr.io/xynolog: declare each in "
+        raise SystemExit("\n".join([*refused, "CI's images come from our packages on ghcr.io: declare each in "
                                               "ci-images.json, and ask build-tools/ci-images.py for it"]))
     idle = sorted(set(declaration.elsewhere) - needed)
     if idle:

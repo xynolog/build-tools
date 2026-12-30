@@ -1,5 +1,5 @@
 {
-  "package": "ci-build-tools",
+  "package": "xynolog/ci-build-tools",
   "pulls": {
     "ocaml": {"command": ["python3", "ocaml/check-toolchain.py", "--base-image"], "image": "{}"}
   },

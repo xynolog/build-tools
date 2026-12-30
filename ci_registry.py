@@ -1,4 +1,4 @@
-"""The images CI pulls from ghcr.io/xynolog: the list of copies, and what a package there holds.
+"""The images CI pulls from ghcr.io: the list of copies, and what a package of ours there holds.
 
 ci-images.py, which every repository runs, and copy-ci-images.py, which this
 one's workflow runs, both read it.
@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 HOST = "ghcr.io"
-OWNER = f"{HOST}/xynolog"
-COPIES = f"{OWNER}/ci-build-tools"
+# The organizations whose packages are ours. A run's token writes only those of its repository's own.
+OWNERS = ("xynolog", "xynoros")
+COPIES = f"{HOST}/xynolog/ci-build-tools"
 LISTS = Path(__file__).resolve().parent / "ci-images"
 
 LISTED = re.compile(r"FROM (?P<name>[a-z0-9][a-z0-9._/-]*):(?P<tag>[\w.-]+)@(?P<digest>sha256:[0-9a-f]{64})")
@@ -108,7 +109,7 @@ def answer(url: str, headers: dict[str, str], method: str) -> tuple[bytes, str |
 
 
 def published(reference: str) -> str | None:
-    """The digest a package in ghcr.io/xynolog has under a tag, or None where it has no such tag.
+    """The digest a package on ghcr.io has under a tag, or None where it has no such tag.
 
     Only a 404 for the tag is "no such tag". Anything else that is no digest
     ends the run, so a registry that cannot be read is never taken for an
