@@ -1,4 +1,4 @@
-"""ci-images.py gives a repository its CI's images from ghcr.io/xynolog, and refuses one named any other way."""
+"""ci-images.py gives a repository its CI's images from our packages on ghcr.io, and refuses one named any other way."""
 
 import importlib.util
 import io
@@ -81,7 +81,7 @@ class Repository(unittest.TestCase):
         self.write("tools/pins.json", "{}")
         self.write("tools/unread", "not an input")
         self.declaration = {
-            "package": "ci-example",
+            "package": "xynoros/ci-example",
             "pulls": {"python": "python:3.12-bookworm",
                       "node": {"command": ["cat", "node-major"], "image": "node:{}-bookworm"}},
             "builds": {"tools": {"dockerfile": "tools/Dockerfile", "inputs": ["tools/*.json"],
@@ -164,8 +164,14 @@ class BuiltOnce(Repository):
         return self.run_tool("tag", "tools")
 
     def test_the_tag_names_the_image_the_platform_and_the_inputs(self):
-        self.assertRegex(self.tag(), r"^ghcr\.io/xynolog/ci-example:tools-(amd64|arm64)-[0-9a-f]{16}$")
+        self.assertRegex(self.tag(), r"^ghcr\.io/xynoros/ci-example:tools-(amd64|arm64)-[0-9a-f]{16}$")
         self.assertEqual(self.tag(), self.tag())
+
+    def test_a_package_that_names_no_organization_of_ours_is_refused(self):
+        for package in ("ci-example", "someone/ci-example", "xynoros/", "xynoros/a/b", "ghcr.io/xynoros/ci-example"):
+            self.declaration["package"] = package
+            with self.subTest(package), self.assertRaisesRegex(SystemExit, "xynolog, xynoros"):
+                self.tag()
 
     def test_everything_the_build_reads_moves_the_tag(self):
         seen = {self.tag()}
@@ -297,7 +303,8 @@ class NothingElse(Repository):
     def test_a_dockerfile_that_is_handed_its_images_passes(self):
         self.allowed("Dockerfile", "ARG IMAGE\nARG OTHER\nFROM --platform=linux/amd64 ${IMAGE} AS base\nFROM $OTHER\n"
                                    "COPY --from=base /a /a\nFROM base\nFROM scratch\n"
-                                   "FROM ghcr.io/xynolog/xynolog-gateway:1@sha256:0\n")
+                                   "FROM ghcr.io/xynolog/ci-build-tools:1@sha256:0\n"
+                                   "FROM ghcr.io/xynoros/ci-images:1@sha256:0\n")
         self.allowed("Dockerfile", "FROM scratch\nRUN python3 - <<'PYTHON'\nfrom pathlib import Path\nPYTHON\n")
 
     def test_an_image_after_a_heredoc_is_refused(self):
