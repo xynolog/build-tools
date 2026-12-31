@@ -39,7 +39,7 @@ def main(argv: list[str]) -> None:
     lock = held_to_schema(json.loads(lock_path.read_text()), str(lock_path))
     sdk = locked_commit(lock, "sdk", str(lock_path))
     cli = locked_commit(lock, "cli", str(lock_path))
-    url = f"https://raw.githubusercontent.com/xynolog/cli/{cli}/upstream.lock.json"
+    url = f"https://raw.githubusercontent.com/xynoros/cli/{cli}/upstream.lock.json"
     with urllib.request.urlopen(url) as response:
         cli_lock = held_to_schema(json.load(response), url)
     cli_sdk = locked_commit(cli_lock, "sdk", url)

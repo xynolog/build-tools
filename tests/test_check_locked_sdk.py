@@ -45,7 +45,7 @@ class CheckLockedSdk(unittest.TestCase):
     def test_passes_a_lock_whose_sdk_is_the_one_its_cli_locks(self):
         self.lock(schema=SCHEMA, sdk={"commit": SDK}, cli={"commit": CLI})
         printed = self.check({"schema": SCHEMA, "sdk": {"commit": SDK}, "images": {"commit": "d" * 40}})
-        self.assertEqual(self.fetched, [f"https://raw.githubusercontent.com/xynolog/cli/{CLI}/upstream.lock.json"])
+        self.assertEqual(self.fetched, [f"https://raw.githubusercontent.com/xynoros/cli/{CLI}/upstream.lock.json"])
         self.assertIn(f"sdk {SDK} is the one cli {CLI} builds with", printed)
 
     def test_refuses_a_lock_whose_sdk_is_not_the_one_its_cli_locks(self):
